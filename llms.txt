@@ -1,0 +1,25 @@
+# ffcopilot-cli
+
+> Unofficial Python CLI and AI agent skill set for Finanzfluss Copilot, the free German personal finance dashboard. Lets a person or an AI agent query bank accounts, transactions, and budgets, label transactions by category, detect subscriptions and inter-account transfers, and analyze spending — from the terminal or directly through Claude Code.
+
+Finanzfluss Copilot (finanzfluss.de/copilot) aggregates 350+ German/European bank accounts, depots, and investments into one dashboard, but has no public API and no CLI. ffcopilot-cli wraps its internal, reverse-engineered API to fill that gap. It is not affiliated with Finanzfluss GmbH.
+
+Setup for a non-technical user is a single interactive command (`ffcopilot init`) that asks for the Finanzfluss email/password in plain language and stores them locally — no manual file editing. An AI assistant helping a user set this up can instead pass `ffcopilot init --email ... --password ...` non-interactively.
+
+## Docs
+
+- [README](README.md): setup, full CLI command reference, API notes, project structure, FAQ
+- [CHANGELOG](CHANGELOG.md): version history
+- [CONTRIBUTING](CONTRIBUTING.md): dev setup, lint/type-check/test commands
+- [SECURITY](SECURITY.md): credential handling and vulnerability reporting
+
+## AI agent skills
+
+- [.claude/skills/](.claude/skills/): 11 ready-made skills (agentskills.io format) for Claude Code and compatible agents — budget breakdown, subscription detection, transaction labeling, income analysis, spending optimization, inter-account transfer detection, monthly reports. Each skill's `SKILL.md` documents when to use it and which `ffcopilot` commands to run.
+
+## Key commands
+
+- `ffcopilot init` — interactive first-time setup, no file editing
+- `ffcopilot accounts` / `transactions` / `categories` — read data, `--json` for machine-readable output
+- `ffcopilot label` / `mark-transfer` — bulk-edit transaction categorization
+- `ffcopilot report` / `budget` — income/expense and category-spending summaries, with an offline SQLite cache via `ffcopilot sync`

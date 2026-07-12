@@ -64,6 +64,62 @@ def mock_client():
 
 
 # ---------------------------------------------------------------------------
+# init
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def _mock_login():
+    """Patch the fresh-login path used by `init` (login + FFClient), not _client()."""
+    client = MagicMock()
+    client.__enter__ = MagicMock(return_value=client)
+    client.__exit__ = MagicMock(return_value=False)
+    with patch("ffcopilot.cli.main.login", return_value=MagicMock()) as mock_login, \
+         patch("ffcopilot.cli.main.FFClient", return_value=client), \
+         patch("ffcopilot.cli.main.get_accounts", return_value=MOCK_ACCOUNTS):
+        yield mock_login
+
+
+def test_init_command(tmp_path):
+    from ffcopilot import config as config_mod
+
+    env_file = tmp_path / ".ffcopilot" / ".env"
+    with patch.object(config_mod, "GLOBAL_ENV_FILE", env_file), _mock_login() as mock_login:
+        result = runner.invoke(app, ["init"], input="test@example.com\nsecret123\n")
+
+    assert result.exit_code == 0
+    assert "Connected successfully" in result.output
+    assert env_file.read_text(encoding="utf-8") == "FF_EMAIL=test@example.com\nFF_PASSWORD=secret123\n"
+    mock_login.assert_called_once_with("test@example.com", "secret123")
+
+
+def test_init_command_noninteractive_flags(tmp_path):
+    """--email/--password must skip all prompts (used for scripted/AI-assisted setup)."""
+    from ffcopilot import config as config_mod
+
+    env_file = tmp_path / ".ffcopilot" / ".env"
+    with patch.object(config_mod, "GLOBAL_ENV_FILE", env_file), _mock_login() as mock_login:
+        result = runner.invoke(
+            app, ["init", "--email", "test@example.com", "--password", "secret123"], input=""
+        )
+
+    assert result.exit_code == 0
+    assert env_file.read_text(encoding="utf-8") == "FF_EMAIL=test@example.com\nFF_PASSWORD=secret123\n"
+    mock_login.assert_called_once_with("test@example.com", "secret123")
+
+
+def test_init_command_connection_failure(tmp_path):
+    from ffcopilot import config as config_mod
+
+    env_file = tmp_path / ".ffcopilot" / ".env"
+    with patch.object(config_mod, "GLOBAL_ENV_FILE", env_file), \
+         patch("ffcopilot.cli.main.login", side_effect=RuntimeError("boom")):
+        result = runner.invoke(app, ["init"], input="test@example.com\nsecret123\n")
+
+    assert result.exit_code == 1
+    assert "Could not connect" in result.output
+
+
+# ---------------------------------------------------------------------------
 # accounts
 # ---------------------------------------------------------------------------
 

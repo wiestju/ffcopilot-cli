@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)](https://github.com/astral-sh/ruff)
 
-Unofficial Python CLI and AI agent skills for [Finanzfluss Copilot](https://www.finanzfluss.de/copilot) — the free German personal finance dashboard.
+**ffcopilot-cli** is an unofficial command-line client and AI agent toolkit for [Finanzfluss Copilot](https://www.finanzfluss.de/copilot), the free German personal finance dashboard. It's the easiest way to pull your bank accounts, transactions, and budget data out of Finanzfluss Copilot from a terminal — or to let an AI agent (Claude Code and other agent frameworks) analyze your German bank transactions, categorize spending, find forgotten subscriptions, and answer questions like "how much did I spend on groceries last month?" directly.
 
-> **Disclaimer:** This is an unofficial, community-built tool. It uses Finanzfluss Copilot's internal API, which is not publicly documented and may change without notice. Use at your own risk and only with your own account.
+> **Disclaimer:** This is an unofficial, community-built tool, not affiliated with or endorsed by Finanzfluss GmbH. It uses Finanzfluss Copilot's internal API, which is not publicly documented and may change without notice. Use at your own risk and only with your own account.
 
 ---
 
@@ -25,11 +25,23 @@ Finanzfluss Copilot aggregates all your bank accounts, depots, and investments i
 
 The project is built **AI-first**: the core value is the `.claude/skills/` directory, which lets Claude Code and compatible AI agents call your financial data directly without any separate API key or MCP server.
 
+**Not a coder?** You don't need to be. `ffcopilot init` walks you through setup with plain questions (no file editing). And if you're doing this inside an AI coding assistant like Claude Code, you can just ask it — *"set up ffcopilot-cli for me and get my Finanzfluss login"* — and it will run the commands below for you.
+
 ---
 
 ## Setup
 
-**Requirements:** Python 3.11+, a Finanzfluss Copilot account (free at finanzfluss.de)
+**Requirements:** Python 3.11+ ([python.org](https://www.python.org/downloads/)), a free Finanzfluss Copilot account ([finanzfluss.de/copilot](https://www.finanzfluss.de/copilot))
+
+```bash
+pip install git+https://github.com/wiestju/ffcopilot-cli
+ffcopilot init
+```
+
+That's it — `ffcopilot init` asks for your Finanzfluss email and password, saves them locally, and tests the connection for you. No `.env` file to create or edit by hand.
+
+<details>
+<summary>Advanced setup (for contributors / running from a source checkout)</summary>
 
 ```bash
 git clone https://github.com/wiestju/ffcopilot-cli
@@ -38,20 +50,12 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 # source .venv/bin/activate   # macOS/Linux
 pip install -e ".[dev]"
+cp .env.example .env          # then fill in FF_EMAIL / FF_PASSWORD
 ```
 
-Create `.env` from the template:
+A repo-local `.env` (used only when running from a checkout) takes priority over the global config that `ffcopilot init` writes to `~/.ffcopilot/.env`.
 
-```bash
-cp .env.example .env
-```
-
-Fill in your credentials:
-
-```env
-FF_EMAIL=your@email.com
-FF_PASSWORD=yourpassword
-```
+</details>
 
 ---
 
@@ -59,6 +63,7 @@ FF_PASSWORD=yourpassword
 
 ```bash
 ffcopilot --version                          # Show version
+ffcopilot init                               # Interactive setup (save login, test connection)
 
 ffcopilot accounts                           # List accounts and balances
 ffcopilot accounts --json                    # JSON output
@@ -127,6 +132,8 @@ ffcopilot mark-transfer 4388454414 4388454415
 
 Login tokens are cached in `~/.ffcopilot/tokens.json` for 55 minutes. On expiry, the refresh token is used automatically (valid 30 days). A full re-login only happens if both expire. Check token state with `ffcopilot status`.
 
+Your email/password (from `ffcopilot init`) live in `~/.ffcopilot/.env`, owner-only file permissions, never sent anywhere except Finanzfluss's own login endpoint.
+
 ---
 
 ## AI Skills (Claude Code / agentskills.io)
@@ -151,7 +158,7 @@ The `.claude/skills/` directory contains skill definitions that any compatible A
 
 ### How it works
 
-Skills follow the [agentskills.io](https://agentskills.io) format. The agent loads only the skill name and description at startup. When a skill is relevant, it reads the full `SKILL.md` and executes CLI commands against the live API using your `.env` credentials.
+Skills follow the [agentskills.io](https://agentskills.io) format. The agent loads only the skill name and description at startup. When a skill is relevant, it reads the full `SKILL.md` and executes CLI commands against the live API using the credentials saved by `ffcopilot init`.
 
 No Anthropic API key needed for the agent skills — the AI agent calling them IS the intelligence layer.
 
@@ -164,15 +171,16 @@ ffcopilot-cli/
 ├── src/ffcopilot/
 │   ├── api/
 │   │   ├── auth.py          # Login, token refresh, token cache integration
+│   │   ├── _http.py         # Shared timeout + retry-with-backoff helper
 │   │   ├── client.py        # httpx client for v1/v3/v4/v5 API + retry logic
 │   │   ├── accounts.py      # Account listing
 │   │   ├── transactions.py  # Fetch, filter, bulk label, mark-transfer
 │   │   └── categories.py    # Category listing
 │   ├── cli/
-│   │   └── main.py          # Typer CLI — all 9 commands
+│   │   └── main.py          # Typer CLI — init + all data commands
 │   ├── cache.py             # Token caching (~/.ffcopilot/tokens.json)
 │   ├── db.py                # SQLite local cache (~/.ffcopilot/data.db)
-│   └── config.py            # Pydantic settings from .env
+│   └── config.py            # Pydantic settings (~/.ffcopilot/.env, written by `ffcopilot init`)
 ├── .claude/skills/          # 11 AI agent skills (agentskills.io format)
 ├── tests/
 │   ├── test_auth.py         # [integration] Auth + token refresh
@@ -182,7 +190,7 @@ ffcopilot-cli/
 │   ├── test_cache.py        # [unit] Token cache logic
 │   ├── test_db.py           # [unit] SQLite DB functions
 │   └── test_cli.py          # [unit] CLI commands (mocked)
-├── .env.example
+├── .env.example             # Template for contributors (repo-local dev .env)
 └── pyproject.toml
 ```
 
@@ -222,6 +230,28 @@ pytest tests/ -v
 # Integration tests only
 pytest tests/ -m integration -v
 ```
+
+---
+
+## FAQ
+
+**Is there an official API for Finanzfluss Copilot?**
+No. Finanzfluss doesn't publish a public API. This project reverse-engineers the internal API their own web app uses, so it can change without notice — see the disclaimer at the top.
+
+**Can I use this without knowing how to code?**
+Yes. `pip install` + `ffcopilot init` is the entire setup — `init` asks for your email/password in plain language and does the rest. If you're inside an AI coding assistant (Claude Code, etc.), you can also just ask it to set the project up for you.
+
+**Can an AI agent (Claude, ChatGPT, etc.) read and categorize my Finanzfluss transactions?**
+Yes — that's the primary use case. The `.claude/skills/` directory ships 11 ready-made skills (budget breakdown, subscription detection, income analysis, spending optimization, transaction labeling, and more) that Claude Code can call directly. Any agent framework can also just shell out to the `ffcopilot` CLI directly with `--json` output.
+
+**Does this work with other German banks, or only Finanzfluss?**
+It talks to Finanzfluss Copilot specifically, which itself aggregates 350+ German and European banks, depots, and brokers into one account — so indirectly, yes, whatever your Finanzfluss Copilot dashboard already shows.
+
+**Is my banking data safe? Where do my credentials go?**
+Your email/password go only to `hippoverse.finanzfluss.de` (Finanzfluss's own login endpoint) — never to any third party, and there's no telemetry. See [SECURITY.md](SECURITY.md) for details.
+
+**How is this different from just using the Finanzfluss Copilot web app?**
+The web app has no CLI, no offline/scriptable access, and no way for an AI agent to query it directly. This project adds all three, plus bulk transaction labeling and inter-account transfer detection that's tedious to do by hand in the UI.
 
 ---
 
