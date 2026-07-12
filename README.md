@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)](https://github.com/astral-sh/ruff)
 
-Unofficial Python CLI and AI agent skills for [Finanzfluss Copilot](https://app.finanzfluss.de/copilot) — the free German personal finance dashboard.
+Unofficial Python CLI and AI agent skills for [Finanzfluss Copilot](https://www.finanzfluss.de/copilot) — the free German personal finance dashboard.
 
 > **Disclaimer:** This is an unofficial, community-built tool. It uses Finanzfluss Copilot's internal API, which is not publicly documented and may change without notice. Use at your own risk and only with your own account.
 

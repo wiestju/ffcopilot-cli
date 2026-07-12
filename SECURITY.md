@@ -4,7 +4,7 @@ ffcopilot-cli handles your Finanzfluss Copilot login credentials and financial d
 
 ## Reporting a vulnerability
 
-Open a [GitHub issue](https://github.com/wiestju/ffcopilot-cli/issues) for non-sensitive reports (e.g. a dependency with a known CVE). For anything that could expose credentials, tokens, or account data, please use GitHub's [private vulnerability reporting](https://github.com/wiestju/ffcopilot-cli/security/advisories/new) instead of a public issue.
+Open a [GitHub issue](https://github.com/wiestju/ffcopilot-cli/issues) for non-sensitive reports (e.g. a dependency with a known CVE). For anything that could expose credentials, tokens, or account data, please check whether [private vulnerability reporting](https://github.com/wiestju/ffcopilot-cli/security) is enabled for this repo first (Security tab → "Report a vulnerability") — if not, open an issue and ask for a private channel before sharing details.
 
 ## Scope
 
