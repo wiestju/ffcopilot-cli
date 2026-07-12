@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ffcopilot.api.accounts import get_accounts
-from ffcopilot.api.auth import get_tokens
+from ffcopilot.api.auth import get_tokens, login
 from ffcopilot.api.categories import get_categories, get_root_categories, get_subcategories
 from ffcopilot.api.client import FFClient
 from ffcopilot.api.transactions import (
@@ -26,9 +26,10 @@ from ffcopilot.api.transactions import (
 )
 from ffcopilot.config import get_settings
 
-# Fix Windows stdout encoding so Unicode prints correctly
-if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
-    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+# Fix Windows stdout/stderr encoding so Unicode (✓, ✗, →, …) prints correctly
+for _stream in (sys.stdout, sys.stderr):
+    if _stream.encoding and _stream.encoding.lower() not in ("utf-8", "utf8"):
+        _stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 app = typer.Typer(
     help="Unofficial CLI for Finanzfluss Copilot",
@@ -93,8 +94,8 @@ def _handle_errors(fn):
             raise
         except ValidationError as e:
             err_console.print(
-                "Missing configuration: set FF_EMAIL and FF_PASSWORD.\n"
-                "Copy .env.example to .env and fill in your Finanzfluss credentials.\n"
+                "Not set up yet. Run [bold]ffcopilot init[/bold] and enter your "
+                "Finanzfluss email and password.\n"
                 f"{e}"
             )
             raise typer.Exit(1) from e
@@ -113,6 +114,60 @@ def _handle_errors(fn):
             err_console.print(f"Unexpected error: {e}")
             raise typer.Exit(1) from e
     return wrapper
+
+
+# ---------------------------------------------------------------------------
+# init
+# ---------------------------------------------------------------------------
+
+@app.command()
+def init(
+    email: str | None = typer.Option(
+        None, "--email", help="Finanzfluss email (skips the prompt; for scripted/AI-assisted setup)"
+    ),
+    password: str | None = typer.Option(
+        None, "--password", help="Finanzfluss password (skips the prompt; for scripted/AI-assisted setup)"
+    ),
+):
+    """Interactive first-time setup: save your Finanzfluss login and test the connection.
+
+    No file editing required — this asks for your email and password and
+    saves them to ~/.ffcopilot/.env for you. An AI assistant helping with
+    setup can instead pass --email/--password directly, non-interactively.
+    """
+    import os
+    import stat
+
+    from ffcopilot.config import GLOBAL_ENV_FILE
+
+    rprint("[bold]ffcopilot setup[/bold]")
+    rprint("Enter the same email/password you use to log in at finanzfluss.de/copilot.\n")
+
+    if email is None:
+        email = typer.prompt("Email")
+    if password is None:
+        password = typer.prompt("Password", hide_input=True)
+
+    GLOBAL_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    GLOBAL_ENV_FILE.write_text(f"FF_EMAIL={email}\nFF_PASSWORD={password}\n", encoding="utf-8")
+    os.chmod(GLOBAL_ENV_FILE, stat.S_IRUSR | stat.S_IWUSR)
+    get_settings.cache_clear()
+
+    rprint("\n[green]Saved.[/green] Testing connection…")
+    try:
+        # A fresh login with exactly the credentials just entered — not via
+        # _client()/get_settings(), which could pick up a repo-local .env
+        # (from a dev checkout) or a stale cached token and mask a typo here.
+        tokens = login(email, password)
+        with FFClient(tokens) as client:
+            get_accounts(client)
+    except Exception as e:
+        err_console.print(f"✗ Could not connect: {e}")
+        err_console.print("Double-check your email/password and run [bold]ffcopilot init[/bold] again.")
+        raise typer.Exit(1) from e
+
+    rprint("[green]✓ Connected successfully![/green]\n")
+    rprint("Try it now: [bold]ffcopilot accounts[/bold]")
 
 
 # ---------------------------------------------------------------------------
