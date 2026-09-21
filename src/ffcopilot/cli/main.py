@@ -659,11 +659,33 @@ def sync(
         # Save all categories (including subcategories) for offline name lookup
         all_cats = get_categories(client)
         save_categories(all_cats)
+        subcats = get_subcategories(client)
 
+        # Root pass first, subcategory pass second: upsert_transactions does
+        # INSERT OR REPLACE, so a transaction that has a subcategory ends up
+        # stored under that more specific slug, while one only ever labeled
+        # at the root level (no subcategory assigned) keeps its root slug.
         with console.status("") as status:
             for i, cat in enumerate(cats, 1):
                 slug = cat["slug"]
                 status.update(f"[bold]({i}/{len(cats)}) {cat['name']}…")
+                page = 1
+                while True:
+                    result = get_by_category(
+                        client, slug, perPage=200, page=page,
+                        minDate=from_date, maxDate=to_date,
+                    )
+                    txns = result["transactions"]
+                    if txns:
+                        upsert_transactions(txns, slug)
+                    paging = result.get("paging", {})
+                    if page >= paging.get("pageCount", 1):
+                        break
+                    page += 1
+
+            for i, cat in enumerate(subcats, 1):
+                slug = cat["slug"]
+                status.update(f"[bold]Subcategories ({i}/{len(subcats)}) {cat['name']}…")
                 page = 1
                 while True:
                     result = get_by_category(
