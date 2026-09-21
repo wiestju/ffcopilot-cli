@@ -114,41 +114,6 @@ def last_sync() -> str | None:
     return get_meta("last_sync")
 
 
-def get_invested_cost_basis(account_id: int) -> float | None:
-    """Net cost basis (buys minus sells) for a depot's cash sub-account.
-
-    The Finanzfluss `/accounts` endpoint never populates `balance` for
-    `01_depot` accounts — securities trades are booked as cash-flow
-    transactions on the depot's linked cash account (its `contraAccountId`),
-    not on the depot account itself, and no endpoint we could find exposes
-    live market values. This nets every transaction there whose purpose
-    matches a known broker trade pattern ("description: <security>" for
-    a broker, "type: buy/sell" for exchange-style crypto), giving how
-    much of your own money is still invested — not the current market value.
-
-    Returns None if there's no local transaction history for this account
-    (run `ffcopilot sync` first), so callers can distinguish "0 invested"
-    from "unknown".
-    """
-    conn = _conn()
-    has_data = conn.execute(
-        "SELECT 1 FROM transactions WHERE account_id = ? LIMIT 1", (account_id,)
-    ).fetchone()
-    if not has_data:
-        conn.close()
-        return None
-    row = conn.execute(
-        """
-        SELECT COALESCE(SUM(amount), 0) AS total FROM transactions
-        WHERE account_id = ?
-          AND (purpose LIKE 'description:%' OR purpose LIKE 'type: buy%' OR purpose LIKE 'type: sell%')
-        """,
-        (account_id,),
-    ).fetchone()
-    conn.close()
-    return round(-row["total"], 2)
-
-
 def get_category_names() -> dict[str, str]:
     """Return slug→name mapping from the local DB (populated by sync)."""
     conn = _conn()

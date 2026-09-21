@@ -25,7 +25,6 @@ from ffcopilot.api.transactions import (
     mark_as_transfer,
 )
 from ffcopilot.config import get_settings
-from ffcopilot.db import get_invested_cost_basis
 
 # Fix Windows stdout/stderr encoding so Unicode (✓, ✗, →, …) prints correctly
 for _stream in (sys.stdout, sys.stderr):
@@ -180,63 +179,28 @@ def init(
 def accounts(
     json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """List all connected accounts and balances.
-
-    Finanzfluss never populates `balance` for depot (01_depot) or material-asset
-    (05_material_assets) accounts — no endpoint we could find exposes live
-    market values. For depots, an "invested" figure is estimated from the
-    locally synced transaction history instead (cost basis, not live price;
-    run `ffcopilot sync` first for accurate numbers). Material assets have no
-    transaction history at all and must be valued manually in the Finanzfluss app.
-    """
+    """List all connected accounts and balances."""
     with _client() as client:
         items = get_accounts(client)
-
-    has_unpriced = False
-    for a in items:
-        invested = None
-        if a.get("type") == "01_depot":
-            invested = get_invested_cost_basis(a.get("contraAccountId"))
-        a["investedCostBasis"] = invested
-        a["totalApprox"] = round(a.get("balance", 0) + (invested or 0), 2)
-        if a.get("type") in ("01_depot", "05_material_assets"):
-            has_unpriced = True
-
-    if json_out:
-        print(json.dumps(items, ensure_ascii=False, separators=(",", ":")))
-        return
-
-    table = Table(title="Accounts")
-    table.add_column("ID")
-    table.add_column("Name")
-    table.add_column("Bank")
-    table.add_column("Balance", justify="right")
-    table.add_column("Invested (cost basis)", justify="right")
-    table.add_column("Total (approx.)", justify="right")
-    table.add_column("Type")
-    for a in items:
-        currency = a.get("currency", "EUR")
-        balance = f"{a.get('balance', 0):.2f} {currency}"
-        invested = a["investedCostBasis"]
-        invested_str = f"{invested:.2f} {currency}" if invested is not None else "—"
-        total = f"{a['totalApprox']:.2f} {currency}"
-        table.add_row(
-            str(a.get("id", "")),
-            str(a.get("name", "")),
-            str(a.get("bankName") or "—"),
-            balance,
-            invested_str,
-            total,
-            str(a.get("type", "")),
-        )
-    rprint(table)
-    if has_unpriced:
-        rprint(
-            "[dim]Note: \"Invested\" is a cost-basis estimate from synced transaction "
-            "history (buys − sells), not a live market price. Material assets "
-            "(coins, NFTs, …) have no transaction history and show \"—\" — value "
-            "them manually in the Finanzfluss app.[/dim]"
-        )
+        if json_out:
+            print(json.dumps(items, ensure_ascii=False, separators=(",", ":")))
+            return
+        table = Table(title="Accounts")
+        table.add_column("ID")
+        table.add_column("Name")
+        table.add_column("Bank")
+        table.add_column("Balance", justify="right")
+        table.add_column("Type")
+        for a in items:
+            balance = f"{a.get('balance', 0):.2f} {a.get('currency', 'EUR')}"
+            table.add_row(
+                str(a.get("id", "")),
+                str(a.get("name", "")),
+                str(a.get("bankName") or "—"),
+                balance,
+                str(a.get("type", "")),
+            )
+        rprint(table)
 
 
 # ---------------------------------------------------------------------------
@@ -782,33 +746,21 @@ def status():
         table = Table(title="Accounts")
         table.add_column("Name")
         table.add_column("Balance", justify="right")
-        table.add_column("Invested (cost basis)", justify="right")
         table.add_column("Type")
         net = 0.0
-        has_unpriced = False
         for a in items:
             bal = a.get("balance", 0)
-            invested = get_invested_cost_basis(a.get("contraAccountId")) if a.get("type") == "01_depot" else None
-            net += bal + (invested or 0)
-            if a.get("type") in ("01_depot", "05_material_assets"):
-                has_unpriced = True
+            net += bal
             color = "green" if bal >= 0 else "red"
             table.add_row(
                 str(a.get("name", "")),
                 f"[{color}]{bal:+.2f} {a.get('currency', 'EUR')}[/{color}]",
-                f"{invested:+.2f} EUR" if invested is not None else "—",
                 str(a.get("type", "")),
             )
         table.add_section()
         color = "green" if net >= 0 else "red"
-        table.add_row("[bold]Net Worth (approx.)[/bold]", f"[bold {color}]{net:+.2f} EUR[/bold {color}]", "", "")
+        table.add_row("[bold]Net Worth[/bold]", f"[bold {color}]{net:+.2f} EUR[/bold {color}]", "")
         rprint(table)
-        if has_unpriced:
-            rprint(
-                "[dim]Note: depot values are a cost-basis estimate from synced "
-                "history, not live prices; material assets show \"—\" (value them "
-                "manually in the Finanzfluss app). Net Worth is approximate.[/dim]"
-            )
     except Exception:
         rprint("[dim]Could not fetch account balances[/dim]")
 
