@@ -32,8 +32,15 @@ MOCK_CATEGORIES = [
 ]
 
 
+MOCK_INVESTMENTS = [
+    {"accountId": 999, "account": {"name": "Depot"}, "name": "MSCI World", "isin": "IE00B4L5Y983",
+     "numberOfLots": 10.0, "currentMarketValueAC": 1100.0, "purchaseValueAC": 1000.0,
+     "returnOnInvestmentInPercentAC": 0.1},
+]
+
+
 @contextmanager
-def _mock_client(accounts=None, txns=None, cats=None):
+def _mock_client(accounts=None, txns=None, cats=None, investments=None):
     """Patch all API calls in the CLI module's namespace."""
     client = MagicMock()
     client.__enter__ = MagicMock(return_value=client)
@@ -53,7 +60,9 @@ def _mock_client(accounts=None, txns=None, cats=None):
          patch("ffcopilot.cli.main.get_by_category", return_value=_txns), \
          patch("ffcopilot.cli.main.get_categories", return_value=_cats), \
          patch("ffcopilot.cli.main.get_root_categories", return_value=_roots), \
-         patch("ffcopilot.cli.main.get_subcategories", return_value=[]):
+         patch("ffcopilot.cli.main.get_subcategories", return_value=[]), \
+         patch("ffcopilot.cli.main.get_investments",
+               return_value=MOCK_INVESTMENTS if investments is None else investments):
         yield client
 
 
@@ -129,6 +138,16 @@ def test_accounts_command():
     assert result.exit_code == 0
     assert "Giro" in result.output
     assert "1234" in result.output
+
+
+def test_portfolio_json():
+    with _mock_client():
+        result = runner.invoke(app, ["portfolio", "--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["market_value"] == 1100.0
+    assert data["cost"] == 1000.0
+    assert data["positions"][0]["return_pct"] == 10.0
 
 
 def test_accounts_json():
