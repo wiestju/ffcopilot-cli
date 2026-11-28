@@ -319,10 +319,12 @@ def label(
 
     Example: ffcopilot label 123456 789012 --category SALARY
     """
-    if not re.match(r"^[A-Z][A-Z_0-9]+$", category):
+    # Built-in slugs are SCREAMING_SNAKE_CASE; user-created categories look
+    # like "285216_extra_119268" (user id, lowercase name, category id).
+    if not re.match(r"^([A-Z][A-Z_0-9]+|\d+_[a-z0-9_]+_\d+)$", category):
         err_console.print(
             f"Invalid category slug: [bold]{category}[/bold]\n"
-            "Slugs must be SCREAMING_SNAKE_CASE (e.g. FOOD_AND_GROCERIES).\n"
+            "Slugs look like FOOD_AND_GROCERIES (built-in) or 285216_extra_119268 (custom).\n"
             "Run [bold]ffcopilot categories[/bold] to see all valid slugs."
         )
         raise typer.Exit(1)
