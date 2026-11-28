@@ -16,6 +16,7 @@ from ffcopilot.api.accounts import get_accounts
 from ffcopilot.api.auth import get_tokens, login
 from ffcopilot.api.categories import get_categories, get_root_categories, get_subcategories
 from ffcopilot.api.client import FFClient
+from ffcopilot.api.investments import get_investments, market_value_by_account
 from ffcopilot.api.transactions import (
     bulk_label,
     get_by_category,
@@ -179,9 +180,17 @@ def init(
 def accounts(
     json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """List all connected accounts and balances."""
+    """List all connected accounts and balances.
+
+    Depot and material-asset accounts report balance 0 in /accounts; their
+    value is filled in from the live market values of their positions.
+    """
     with _client() as client:
         items = get_accounts(client)
+        values = market_value_by_account(get_investments(client))
+        for a in items:
+            if a.get("id") in values:
+                a["balance"] = round(values[a["id"]], 2)
         if json_out:
             print(json.dumps(items, ensure_ascii=False, separators=(",", ":")))
             return
@@ -201,6 +210,55 @@ def accounts(
                 str(a.get("type", "")),
             )
         rprint(table)
+
+
+# ---------------------------------------------------------------------------
+# portfolio
+# ---------------------------------------------------------------------------
+
+@app.command()
+@_handle_errors
+def portfolio(
+    json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """All positions with live market value, cost and return, plus net worth."""
+    with _client() as client:
+        invs = [i for i in get_investments(client) if (i.get("numberOfLots") or 0) > 0]
+        accs = get_accounts(client)
+    cash = sum(a.get("balance") or 0.0 for a in accs if a.get("type") == "02_cash")
+    value = sum(i.get("currentMarketValueAC") or 0.0 for i in invs)
+    cost = sum(i.get("purchaseValueAC") or 0.0 for i in invs)
+    if json_out:
+        print(json.dumps({
+            "market_value": round(value, 2), "cost": round(cost, 2),
+            "cash": round(cash, 2), "net_worth": round(value + cash, 2),
+            "positions": [{
+                "account": i["account"]["name"], "name": i["name"], "isin": i.get("isin"),
+                "lots": i.get("numberOfLots"), "value": i.get("currentMarketValueAC"),
+                "cost": i.get("purchaseValueAC"),
+                "return_pct": round(100 * (i.get("returnOnInvestmentInPercentAC") or 0), 2),
+            } for i in invs],
+        }, ensure_ascii=False, separators=(",", ":")))
+        return
+    table = Table(title="Portfolio")
+    table.add_column("Account")
+    table.add_column("Position")
+    table.add_column("Value", justify="right")
+    table.add_column("Cost", justify="right")
+    table.add_column("Return", justify="right")
+    for i in sorted(invs, key=lambda x: -(x.get("currentMarketValueAC") or 0)):
+        pct = 100 * (i.get("returnOnInvestmentInPercentAC") or 0)
+        color = "green" if pct >= 0 else "red"
+        table.add_row(
+            i["account"]["name"][:28], i["name"][:40],
+            f"{i.get('currentMarketValueAC') or 0:.2f}", f"{i.get('purchaseValueAC') or 0:.2f}",
+            f"[{color}]{pct:+.1f}%[/{color}]",
+        )
+    rprint(table)
+    rprint(f"Invested value: [bold]{value:.2f} EUR[/bold] (cost {cost:.2f}, "
+           f"{value - cost:+.2f})")
+    rprint(f"Cash accounts:  {cash:+.2f} EUR")
+    rprint(f"Net worth:      [bold]{value + cash:.2f} EUR[/bold]")
 
 
 # ---------------------------------------------------------------------------

@@ -68,6 +68,8 @@ ffcopilot init                               # Interactive setup (save login, te
 ffcopilot accounts                           # List accounts and balances
 ffcopilot accounts --json                    # JSON output
 
+ffcopilot portfolio                          # Positions, market value, net worth
+
 ffcopilot transactions                       # Recent transactions
 ffcopilot transactions --month 2026-06       # Filter by month
 ffcopilot transactions --income              # Only positive amounts
