@@ -24,7 +24,7 @@ The command returns each category's total and transaction count. Takes ~30 secon
 
 ```bash
 ffcopilot transactions --category RESTAURANT_CAFE_BAR --month 2026-06 --json
-ffcopilot transactions --category FOOD_AND_GROCERIES --month 2026-06 --limit 100 --json
+ffcopilot transactions --category FOOD_AND_BEVERAGES --month 2026-06 --limit 100 --json
 ```
 
 ## Display

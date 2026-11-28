@@ -129,27 +129,79 @@ def transaction_count() -> int:
     return row["n"]
 
 
+# Root categories that are not consumption. Everything under INCOME counts as
+# income, everything under SAVING_AND_INVESTING is money put aside.
+INCOME_ROOT = "INCOME"
+SAVING_ROOT = "SAVING_AND_INVESTING"
+_UNCATEGORIZED = {None, "UNKNOWN"}
+
+
+def classify(slug: str | None, parents: dict[str, str | None]) -> str:
+    """Return "income", "saving", "expense" or "unknown" for a category slug."""
+    if slug is None or slug in _UNCATEGORIZED or slug not in parents:
+        return "unknown"  # not synced yet: caller falls back to the sign
+    root: str = slug
+    seen: set[str] = set()
+    while (parent := parents.get(root)) and root not in seen:
+        seen.add(root)
+        root = parent
+    if root == INCOME_ROOT:
+        return "income"
+    if root == SAVING_ROOT:
+        return "saving"
+    return "expense"
+
+
+def summarize(rows: list[tuple[float, str | None]], parents: dict[str, str | None]) -> dict:
+    """Split (amount, category_slug) rows into income, expenses and savings.
+
+    Expenses are netted per category, so a refund or a friend paying back
+    their share lowers spending instead of showing up as income.
+    Uncategorized rows fall back to their sign.
+    """
+    income = expenses = saved = 0.0
+    for amount, slug in rows:
+        kind = classify(slug, parents)
+        if kind == "unknown":
+            kind = "income" if amount > 0 else "expense"
+        if kind == "income":
+            income += amount
+        elif kind == "saving":
+            saved += amount
+        else:
+            expenses += amount
+    left = income + expenses
+    return {
+        "income": round(income, 2),
+        "expenses": round(expenses, 2),
+        "net": round(left, 2),
+        "saved": round(-saved, 2),
+        "cash_flow": round(left + saved, 2),
+        "savings_rate": round(left / income * 100, 1) if income > 0 else None,
+        "transaction_count": len(rows),
+    }
+
+
+def get_category_parents() -> dict[str, str | None]:
+    conn = _conn()
+    rows = conn.execute("SELECT slug, parent_slug FROM categories").fetchall()
+    conn.close()
+    return {r["slug"]: r["parent_slug"] for r in rows}
+
+
 def query_report(min_date: str, max_date: str) -> dict:
-    """Compute income/expense totals from local DB for a date range."""
+    """Compute income/expense/saving totals from local DB for a date range."""
     conn = _conn()
     rows = conn.execute(
         """
-        SELECT amount FROM transactions
+        SELECT amount, category_slug FROM transactions
         WHERE booking_date BETWEEN ? AND ?
           AND is_transfer = 0
         """,
         (min_date, max_date),
     ).fetchall()
     conn.close()
-
-    income = sum(r["amount"] for r in rows if r["amount"] > 0)
-    expenses = sum(r["amount"] for r in rows if r["amount"] < 0)
-    return {
-        "income": round(income, 2),
-        "expenses": round(expenses, 2),
-        "net": round(income + expenses, 2),
-        "transaction_count": len(rows),
-    }
+    return summarize([(r["amount"], r["category_slug"]) for r in rows], get_category_parents())
 
 
 def query_top_expenses(min_date: str, max_date: str, limit: int = 10) -> list[dict]:
@@ -157,12 +209,15 @@ def query_top_expenses(min_date: str, max_date: str, limit: int = 10) -> list[di
     conn = _conn()
     rows = conn.execute(
         """
-        SELECT id, booking_date, amount, counterpart_name, purpose
-        FROM transactions
-        WHERE booking_date BETWEEN ? AND ?
-          AND is_transfer = 0
-          AND amount < 0
-        ORDER BY amount ASC
+        SELECT t.id, t.booking_date, t.amount, t.counterpart_name, t.purpose
+        FROM transactions t
+        LEFT JOIN categories c ON c.slug = t.category_slug
+        LEFT JOIN categories p ON p.slug = c.parent_slug
+        WHERE t.booking_date BETWEEN ? AND ?
+          AND t.is_transfer = 0
+          AND t.amount < 0
+          AND COALESCE(p.slug, c.slug, '') NOT IN ('SAVING_AND_INVESTING', 'INCOME')
+        ORDER BY t.amount ASC
         LIMIT ?
         """,
         (min_date, max_date, limit),
