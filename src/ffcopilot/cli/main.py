@@ -324,7 +324,7 @@ def label(
     if not re.match(r"^([A-Z][A-Z_0-9]+|\d+_[a-z0-9_]+_\d+)$", category):
         err_console.print(
             f"Invalid category slug: [bold]{category}[/bold]\n"
-            "Slugs look like FOOD_AND_GROCERIES (built-in) or 285216_extra_119268 (custom).\n"
+            "Slugs look like FOOD_AND_BEVERAGES (built-in) or 285216_extra_119268 (custom).\n"
             "Run [bold]ffcopilot categories[/bold] to see all valid slugs."
         )
         raise typer.Exit(1)
@@ -460,69 +460,40 @@ def report(
         from_date, to_date = _current_month_range()
         month = from_date[:7]
 
-    if offline:
-        from ffcopilot.db import query_report, query_top_expenses
-        data = query_report(from_date, to_date)
-        top = query_top_expenses(from_date, to_date)
-        data["month"] = month
-        if json_out:
-            data["top_expenses"] = top
-            print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
-            return
-        _print_report_table(month, data["income"], data["expenses"], data["transaction_count"], top)
+    from ffcopilot.db import query_report, query_top_expenses
+
+    if not offline:
+        # The transaction list carries no category, so pull this month per
+        # category into the local DB first and compute from there.
+        with _client() as client:
+            _sync_range(client, from_date, to_date)
+
+    data = query_report(from_date, to_date)
+    top = query_top_expenses(from_date, to_date)
+    data["month"] = month
+    if json_out:
+        data["top_expenses"] = top
+        print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         return
-
-    with _client() as client:
-        all_txns: list[dict] = []
-        page = 1
-        while True:
-            result = get_transactions(
-                client, perPage=200, page=page,
-                minDate=from_date, maxDate=to_date,
-                isInterAccountTransfer="false",
-            )
-            all_txns.extend(result["transactions"])
-            paging = result.get("paging", {})
-            if len(all_txns) >= paging.get("totalItemCount", len(all_txns)):
-                break
-            page += 1
-
-        income = sum(t["amount"] for t in all_txns if t["amount"] > 0)
-        expenses = sum(t["amount"] for t in all_txns if t["amount"] < 0)
-        expense_txns = [t for t in all_txns if t["amount"] < 0]
-        top_expenses = sorted(expense_txns, key=lambda x: x["amount"])[:10]
-
-        if json_out:
-            print(json.dumps({
-                "month": month,
-                "income": round(income, 2),
-                "expenses": round(expenses, 2),
-                "net": round(income + expenses, 2),
-                "transaction_count": len(all_txns),
-                "income_count": len([t for t in all_txns if t["amount"] > 0]),
-                "expense_count": len(expense_txns),
-                "top_expenses": [
-                    {"id": t["id"], "amount": t["amount"],
-                     "counterpart": t.get("counterpartName"), "purpose": t.get("purpose")}
-                    for t in top_expenses
-                ],
-            }, ensure_ascii=False, separators=(",", ":")))
-            return
-
-        _print_report_table(month, income, expenses, len(all_txns), top_expenses)
+    _print_report_table(month, data, top)
 
 
-def _print_report_table(month, income, expenses, count, top_expenses):
-    net = income + expenses
+def _print_report_table(month, data, top_expenses):
+    def money(v, sign=True):
+        color = "green" if v >= 0 else "red"
+        return f"[{color}]{v:+.2f} EUR[/{color}]" if sign else f"{v:.2f} EUR"
+
     table = Table(title=f"Monthly Report: {month}")
     table.add_column("Metric")
     table.add_column("Value", justify="right")
-    table.add_row("Total Income", f"[green]+{income:.2f} EUR[/green]")
-    table.add_row("Total Expenses", f"[red]{expenses:.2f} EUR[/red]")
-    net_color = "green" if net >= 0 else "red"
-    table.add_row("Net", f"[{net_color}]{net:+.2f} EUR[/{net_color}]")
-    table.add_row("Transactions", str(count))
-    table.add_row("Savings Rate", f"{(net / income * 100):.1f}%" if income > 0 else "—")
+    table.add_row("Income", money(data["income"]))
+    table.add_row("Expenses", money(data["expenses"]))
+    table.add_row("Left over (income − expenses)", money(data["net"]))
+    rate = data.get("savings_rate")
+    table.add_row("Savings rate", f"{rate:.1f}%" if rate is not None else "—")
+    table.add_row("Put aside (savings & investments)", money(data["saved"], sign=False))
+    table.add_row("Cash flow after saving", money(data["cash_flow"]))
+    table.add_row("Transactions", str(data["transaction_count"]))
     rprint(table)
 
     if top_expenses:
@@ -622,6 +593,72 @@ def _print_budget_table(from_date, to_date, breakdown, names):
 # sync
 # ---------------------------------------------------------------------------
 
+def _sync_range(client: FFClient, from_date: str, to_date: str) -> None:
+    """Download every transaction in [from_date, to_date] into the local DB,
+    tagged with its category (the transaction list itself carries none)."""
+    from ffcopilot.db import save_categories, upsert_transactions
+
+    cats = get_root_categories(client)
+
+    # Save all categories (including subcategories) for offline name lookup
+    all_cats = get_categories(client)
+    save_categories(all_cats)
+    subcats = get_subcategories(client)
+
+    # Root pass first, subcategory pass second: upsert_transactions does
+    # INSERT OR REPLACE, so a transaction that has a subcategory ends up
+    # stored under that more specific slug, while one only ever labeled
+    # at the root level (no subcategory assigned) keeps its root slug.
+    with console.status("") as status:
+        for i, cat in enumerate(cats, 1):
+            slug = cat["slug"]
+            status.update(f"[bold]({i}/{len(cats)}) {cat['name']}…")
+            page = 1
+            while True:
+                result = get_by_category(
+                    client, slug, perPage=200, page=page,
+                    minDate=from_date, maxDate=to_date,
+                )
+                txns = result["transactions"]
+                if txns:
+                    upsert_transactions(txns, slug)
+                paging = result.get("paging", {})
+                if page >= paging.get("pageCount", 1):
+                    break
+                page += 1
+
+        for i, cat in enumerate(subcats, 1):
+            slug = cat["slug"]
+            status.update(f"[bold]Subcategories ({i}/{len(subcats)}) {cat['name']}…")
+            page = 1
+            while True:
+                result = get_by_category(
+                    client, slug, perPage=200, page=page,
+                    minDate=from_date, maxDate=to_date,
+                )
+                txns = result["transactions"]
+                if txns:
+                    upsert_transactions(txns, slug)
+                paging = result.get("paging", {})
+                if page >= paging.get("pageCount", 1):
+                    break
+                page += 1
+
+        # Also sync unlabeled
+        status.update("[bold]Fetching unlabeled transactions…")
+        page = 1
+        while True:
+            result = get_unlabeled(client, perPage=200, page=page,
+                                   minDate=from_date, maxDate=to_date)
+            txns = result["transactions"]
+            if txns:
+                upsert_transactions(txns, None)
+            paging = result.get("paging", {})
+            if page >= paging.get("pageCount", 1):
+                break
+            page += 1
+
+
 @app.command()
 @_handle_errors
 def sync(
@@ -638,7 +675,7 @@ def sync(
     """
     from datetime import datetime
 
-    from ffcopilot.db import save_categories, set_meta, transaction_count, upsert_transactions
+    from ffcopilot.db import set_meta, transaction_count
 
     if month:
         from_date, to_date = _month_range(month)
@@ -656,65 +693,7 @@ def sync(
     rprint(f"Syncing transactions from [bold]{from_date}[/bold] to [bold]{to_date}[/bold]…")
 
     with _client() as client:
-        cats = get_root_categories(client)
-
-        # Save all categories (including subcategories) for offline name lookup
-        all_cats = get_categories(client)
-        save_categories(all_cats)
-        subcats = get_subcategories(client)
-
-        # Root pass first, subcategory pass second: upsert_transactions does
-        # INSERT OR REPLACE, so a transaction that has a subcategory ends up
-        # stored under that more specific slug, while one only ever labeled
-        # at the root level (no subcategory assigned) keeps its root slug.
-        with console.status("") as status:
-            for i, cat in enumerate(cats, 1):
-                slug = cat["slug"]
-                status.update(f"[bold]({i}/{len(cats)}) {cat['name']}…")
-                page = 1
-                while True:
-                    result = get_by_category(
-                        client, slug, perPage=200, page=page,
-                        minDate=from_date, maxDate=to_date,
-                    )
-                    txns = result["transactions"]
-                    if txns:
-                        upsert_transactions(txns, slug)
-                    paging = result.get("paging", {})
-                    if page >= paging.get("pageCount", 1):
-                        break
-                    page += 1
-
-            for i, cat in enumerate(subcats, 1):
-                slug = cat["slug"]
-                status.update(f"[bold]Subcategories ({i}/{len(subcats)}) {cat['name']}…")
-                page = 1
-                while True:
-                    result = get_by_category(
-                        client, slug, perPage=200, page=page,
-                        minDate=from_date, maxDate=to_date,
-                    )
-                    txns = result["transactions"]
-                    if txns:
-                        upsert_transactions(txns, slug)
-                    paging = result.get("paging", {})
-                    if page >= paging.get("pageCount", 1):
-                        break
-                    page += 1
-
-            # Also sync unlabeled
-            status.update("[bold]Fetching unlabeled transactions…")
-            page = 1
-            while True:
-                result = get_unlabeled(client, perPage=200, page=page,
-                                       minDate=from_date, maxDate=to_date)
-                txns = result["transactions"]
-                if txns:
-                    upsert_transactions(txns, None)
-                paging = result.get("paging", {})
-                if page >= paging.get("pageCount", 1):
-                    break
-                page += 1
+        _sync_range(client, from_date, to_date)
 
     now = datetime.now(UTC).isoformat()
     set_meta("last_sync", now)

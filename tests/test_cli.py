@@ -27,7 +27,7 @@ MOCK_TRANSACTIONS = {
 }
 
 MOCK_CATEGORIES = [
-    {"slug": "FOOD_AND_GROCERIES", "name": "Lebensmittel", "parentSlug": None},
+    {"slug": "FOOD_AND_BEVERAGES", "name": "Lebensmittel", "parentSlug": None},
     {"slug": "SALARY", "name": "Gehalt", "parentSlug": None},
 ]
 
@@ -187,7 +187,7 @@ def test_categories_command():
     with _mock_client():
         result = runner.invoke(app, ["categories"])
     assert result.exit_code == 0
-    assert "FOOD_AND_GROCERIES" in result.output
+    assert "FOOD_AND_BEVERAGES" in result.output
 
 
 def test_categories_json():
@@ -195,7 +195,7 @@ def test_categories_json():
         result = runner.invoke(app, ["categories", "--json"])
     assert result.exit_code == 0
     data = json.loads(result.output)
-    assert any(c["slug"] == "FOOD_AND_GROCERIES" for c in data)
+    assert any(c["slug"] == "FOOD_AND_BEVERAGES" for c in data)
 
 
 # ---------------------------------------------------------------------------
@@ -206,8 +206,8 @@ def test_label_command():
     from ffcopilot.cli import main as cli_mod
     with _mock_client():
         with patch.object(cli_mod, "bulk_label", return_value={"updatedCount": 1}) as mock_label:
-            result = runner.invoke(app, ["label", "111", "--category", "FOOD_AND_GROCERIES"])
-            mock_label.assert_called_once_with(ANY, [111], "FOOD_AND_GROCERIES")
+            result = runner.invoke(app, ["label", "111", "--category", "FOOD_AND_BEVERAGES"])
+            mock_label.assert_called_once_with(ANY, [111], "FOOD_AND_BEVERAGES")
     assert result.exit_code == 0
     assert "Labeled" in result.output
 
@@ -257,7 +257,7 @@ def test_report_offline(tmp_path):
               "bookingDate": "2026-06-15", "purpose": "Shop",
               "counterpartName": "Store", "counterpartAccountNumber": None,
               "isInterAccountTransfer": False}],
-            "FOOD_AND_GROCERIES",
+            "FOOD_AND_BEVERAGES",
         )
         with _mock_client():
             result = runner.invoke(app, ["report", "--month", "2026-06", "--offline", "--json"])
