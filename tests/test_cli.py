@@ -27,13 +27,20 @@ MOCK_TRANSACTIONS = {
 }
 
 MOCK_CATEGORIES = [
-    {"slug": "FOOD_AND_GROCERIES", "name": "Lebensmittel", "parentSlug": None},
+    {"slug": "FOOD_AND_BEVERAGES", "name": "Lebensmittel", "parentSlug": None},
     {"slug": "SALARY", "name": "Gehalt", "parentSlug": None},
 ]
 
 
+MOCK_INVESTMENTS = [
+    {"accountId": 999, "account": {"name": "Depot"}, "name": "MSCI World", "isin": "IE00B4L5Y983",
+     "numberOfLots": 10.0, "currentMarketValueAC": 1100.0, "purchaseValueAC": 1000.0,
+     "returnOnInvestmentInPercentAC": 0.1},
+]
+
+
 @contextmanager
-def _mock_client(accounts=None, txns=None, cats=None):
+def _mock_client(accounts=None, txns=None, cats=None, investments=None):
     """Patch all API calls in the CLI module's namespace."""
     client = MagicMock()
     client.__enter__ = MagicMock(return_value=client)
@@ -53,7 +60,9 @@ def _mock_client(accounts=None, txns=None, cats=None):
          patch("ffcopilot.cli.main.get_by_category", return_value=_txns), \
          patch("ffcopilot.cli.main.get_categories", return_value=_cats), \
          patch("ffcopilot.cli.main.get_root_categories", return_value=_roots), \
-         patch("ffcopilot.cli.main.get_subcategories", return_value=[]):
+         patch("ffcopilot.cli.main.get_subcategories", return_value=[]), \
+         patch("ffcopilot.cli.main.get_investments",
+               return_value=MOCK_INVESTMENTS if investments is None else investments):
         yield client
 
 
@@ -131,6 +140,16 @@ def test_accounts_command():
     assert "1234" in result.output
 
 
+def test_portfolio_json():
+    with _mock_client():
+        result = runner.invoke(app, ["portfolio", "--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["market_value"] == 1100.0
+    assert data["cost"] == 1000.0
+    assert data["positions"][0]["return_pct"] == 10.0
+
+
 def test_accounts_json():
     with _mock_client():
         result = runner.invoke(app, ["accounts", "--json"])
@@ -187,7 +206,7 @@ def test_categories_command():
     with _mock_client():
         result = runner.invoke(app, ["categories"])
     assert result.exit_code == 0
-    assert "FOOD_AND_GROCERIES" in result.output
+    assert "FOOD_AND_BEVERAGES" in result.output
 
 
 def test_categories_json():
@@ -195,7 +214,7 @@ def test_categories_json():
         result = runner.invoke(app, ["categories", "--json"])
     assert result.exit_code == 0
     data = json.loads(result.output)
-    assert any(c["slug"] == "FOOD_AND_GROCERIES" for c in data)
+    assert any(c["slug"] == "FOOD_AND_BEVERAGES" for c in data)
 
 
 # ---------------------------------------------------------------------------
@@ -206,8 +225,8 @@ def test_label_command():
     from ffcopilot.cli import main as cli_mod
     with _mock_client():
         with patch.object(cli_mod, "bulk_label", return_value={"updatedCount": 1}) as mock_label:
-            result = runner.invoke(app, ["label", "111", "--category", "FOOD_AND_GROCERIES"])
-            mock_label.assert_called_once_with(ANY, [111], "FOOD_AND_GROCERIES")
+            result = runner.invoke(app, ["label", "111", "--category", "FOOD_AND_BEVERAGES"])
+            mock_label.assert_called_once_with(ANY, [111], "FOOD_AND_BEVERAGES")
     assert result.exit_code == 0
     assert "Labeled" in result.output
 
@@ -257,7 +276,7 @@ def test_report_offline(tmp_path):
               "bookingDate": "2026-06-15", "purpose": "Shop",
               "counterpartName": "Store", "counterpartAccountNumber": None,
               "isInterAccountTransfer": False}],
-            "FOOD_AND_GROCERIES",
+            "FOOD_AND_BEVERAGES",
         )
         with _mock_client():
             result = runner.invoke(app, ["report", "--month", "2026-06", "--offline", "--json"])

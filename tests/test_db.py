@@ -51,20 +51,20 @@ def tmp_db(tmp_path):
 
 def test_upsert_and_count():
     from ffcopilot.db import transaction_count, upsert_transactions
-    upsert_transactions([SAMPLE_TX], "FOOD_AND_GROCERIES")
+    upsert_transactions([SAMPLE_TX], "FOOD_AND_BEVERAGES")
     assert transaction_count() == 1
 
 
 def test_upsert_idempotent():
     from ffcopilot.db import transaction_count, upsert_transactions
-    upsert_transactions([SAMPLE_TX], "FOOD_AND_GROCERIES")
-    upsert_transactions([SAMPLE_TX], "FOOD_AND_GROCERIES")
+    upsert_transactions([SAMPLE_TX], "FOOD_AND_BEVERAGES")
+    upsert_transactions([SAMPLE_TX], "FOOD_AND_BEVERAGES")
     assert transaction_count() == 1  # no duplicate
 
 
 def test_query_report_income_and_expenses():
     from ffcopilot.db import query_report, upsert_transactions
-    upsert_transactions([SAMPLE_TX], "FOOD_AND_GROCERIES")
+    upsert_transactions([SAMPLE_TX], "FOOD_AND_BEVERAGES")
     upsert_transactions([INCOME_TX], "SALARY")
     result = query_report("2026-06-01", "2026-06-30")
     assert result["income"] == 1000.0
@@ -81,11 +81,11 @@ def test_query_report_excludes_transfers():
 
 def test_query_budget_by_category():
     from ffcopilot.db import query_budget, upsert_transactions
-    upsert_transactions([SAMPLE_TX], "FOOD_AND_GROCERIES")
+    upsert_transactions([SAMPLE_TX], "FOOD_AND_BEVERAGES")
     upsert_transactions([INCOME_TX], "SALARY")
     result = query_budget("2026-06-01", "2026-06-30")
     slugs = {r["slug"] for r in result}
-    assert "FOOD_AND_GROCERIES" in slugs
+    assert "FOOD_AND_BEVERAGES" in slugs
     assert "SALARY" in slugs
 
 
@@ -105,3 +105,28 @@ def test_meta_get_set():
 def test_last_sync_initially_none():
     from ffcopilot.db import last_sync
     assert last_sync() is None
+
+
+def test_summarize_by_category_tree():
+    from ffcopilot.db import summarize
+
+    parents = {
+        "INCOME": None, "SALARY": "INCOME", "285216_extra_1": "INCOME",
+        "SAVING_AND_INVESTING": None, "SECURITIES_INVESTMENT": "SAVING_AND_INVESTING",
+        "LEISURE": None, "RESTAURANT_CAFE_BAR": "LEISURE",
+    }
+    rows = [
+        (1000.0, "SALARY"),
+        (200.0, "285216_extra_1"),           # custom income category
+        (-100.0, "RESTAURANT_CAFE_BAR"),
+        (30.0, "RESTAURANT_CAFE_BAR"),       # friend pays back: lowers spending
+        (-500.0, "SECURITIES_INVESTMENT"),   # put aside, not spending
+        (-20.0, None),                       # uncategorized: by sign
+    ]
+    r = summarize(rows, parents)
+    assert r["income"] == 1200.0
+    assert r["expenses"] == -90.0
+    assert r["net"] == 1110.0
+    assert r["saved"] == 500.0
+    assert r["cash_flow"] == 610.0
+    assert r["savings_rate"] == 92.5

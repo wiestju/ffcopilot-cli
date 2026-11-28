@@ -16,6 +16,7 @@ from ffcopilot.api.accounts import get_accounts
 from ffcopilot.api.auth import get_tokens, login
 from ffcopilot.api.categories import get_categories, get_root_categories, get_subcategories
 from ffcopilot.api.client import FFClient
+from ffcopilot.api.investments import get_investments, market_value_by_account
 from ffcopilot.api.transactions import (
     bulk_label,
     get_by_category,
@@ -179,11 +180,19 @@ def init(
 def accounts(
     json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """List all connected accounts and balances."""
+    """List all connected accounts and balances.
+
+    Depot and material-asset accounts report balance 0 in /accounts; their
+    value is filled in from the live market values of their positions.
+    """
     with _client() as client:
         items = get_accounts(client)
+        values = market_value_by_account(get_investments(client))
+        for a in items:
+            if a.get("id") in values:
+                a["balance"] = round(values[a["id"]], 2)
         if json_out:
-            print(json.dumps(items, ensure_ascii=False, indent=2))
+            print(json.dumps(items, ensure_ascii=False, separators=(",", ":")))
             return
         table = Table(title="Accounts")
         table.add_column("ID")
@@ -201,6 +210,55 @@ def accounts(
                 str(a.get("type", "")),
             )
         rprint(table)
+
+
+# ---------------------------------------------------------------------------
+# portfolio
+# ---------------------------------------------------------------------------
+
+@app.command()
+@_handle_errors
+def portfolio(
+    json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """All positions with live market value, cost and return, plus net worth."""
+    with _client() as client:
+        invs = [i for i in get_investments(client) if (i.get("numberOfLots") or 0) > 0]
+        accs = get_accounts(client)
+    cash = sum(a.get("balance") or 0.0 for a in accs if a.get("type") == "02_cash")
+    value = sum(i.get("currentMarketValueAC") or 0.0 for i in invs)
+    cost = sum(i.get("purchaseValueAC") or 0.0 for i in invs)
+    if json_out:
+        print(json.dumps({
+            "market_value": round(value, 2), "cost": round(cost, 2),
+            "cash": round(cash, 2), "net_worth": round(value + cash, 2),
+            "positions": [{
+                "account": i["account"]["name"], "name": i["name"], "isin": i.get("isin"),
+                "lots": i.get("numberOfLots"), "value": i.get("currentMarketValueAC"),
+                "cost": i.get("purchaseValueAC"),
+                "return_pct": round(100 * (i.get("returnOnInvestmentInPercentAC") or 0), 2),
+            } for i in invs],
+        }, ensure_ascii=False, separators=(",", ":")))
+        return
+    table = Table(title="Portfolio")
+    table.add_column("Account")
+    table.add_column("Position")
+    table.add_column("Value", justify="right")
+    table.add_column("Cost", justify="right")
+    table.add_column("Return", justify="right")
+    for i in sorted(invs, key=lambda x: -(x.get("currentMarketValueAC") or 0)):
+        pct = 100 * (i.get("returnOnInvestmentInPercentAC") or 0)
+        color = "green" if pct >= 0 else "red"
+        table.add_row(
+            i["account"]["name"][:28], i["name"][:40],
+            f"{i.get('currentMarketValueAC') or 0:.2f}", f"{i.get('purchaseValueAC') or 0:.2f}",
+            f"[{color}]{pct:+.1f}%[/{color}]",
+        )
+    rprint(table)
+    rprint(f"Invested value: [bold]{value:.2f} EUR[/bold] (cost {cost:.2f}, "
+           f"{value - cost:+.2f})")
+    rprint(f"Cash accounts:  {cash:+.2f} EUR")
+    rprint(f"Net worth:      [bold]{value + cash:.2f} EUR[/bold]")
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +309,7 @@ def transactions(
             txns = [t for t in txns if t.get("amount", 0) < 0]
 
         if json_out:
-            print(json.dumps(txns, ensure_ascii=False, indent=2))
+            print(json.dumps(txns, ensure_ascii=False, separators=(",", ":")))
             return
 
         paging = result.get("paging", {})
@@ -294,7 +352,7 @@ def transaction(
     with _client() as client:
         tx = get_transaction(client, tx_id)
         if json_out:
-            print(json.dumps(tx, ensure_ascii=False, indent=2))
+            print(json.dumps(tx, ensure_ascii=False, separators=(",", ":")))
             return
         table = Table(title=f"Transaction {tx_id}", show_header=False)
         table.add_column("Field", style="bold")
@@ -319,10 +377,12 @@ def label(
 
     Example: ffcopilot label 123456 789012 --category SALARY
     """
-    if not re.match(r"^[A-Z][A-Z_0-9]+$", category):
+    # Built-in slugs are SCREAMING_SNAKE_CASE; user-created categories look
+    # like "285216_extra_119268" (user id, lowercase name, category id).
+    if not re.match(r"^([A-Z][A-Z_0-9]+|\d+_[a-z0-9_]+_\d+)$", category):
         err_console.print(
             f"Invalid category slug: [bold]{category}[/bold]\n"
-            "Slugs must be SCREAMING_SNAKE_CASE (e.g. FOOD_AND_GROCERIES).\n"
+            "Slugs look like FOOD_AND_BEVERAGES (built-in) or 285216_extra_119268 (custom).\n"
             "Run [bold]ffcopilot categories[/bold] to see all valid slugs."
         )
         raise typer.Exit(1)
@@ -386,7 +446,7 @@ def unlabeled(
         paging = result.get("paging", {})
 
         if json_out:
-            print(json.dumps(txns, ensure_ascii=False, indent=2))
+            print(json.dumps(txns, ensure_ascii=False, separators=(",", ":")))
             return
 
         table = Table(title=f"Unlabeled (total: {paging.get('totalItemCount', len(txns))})")
@@ -423,7 +483,7 @@ def categories(
     with _client() as client:
         if json_out:
             cats = get_categories(client)
-            print(json.dumps(cats, ensure_ascii=False, indent=2))
+            print(json.dumps(cats, ensure_ascii=False, separators=(",", ":")))
             return
         roots = get_root_categories(client)
         all_subs = get_subcategories(client)
@@ -458,69 +518,40 @@ def report(
         from_date, to_date = _current_month_range()
         month = from_date[:7]
 
-    if offline:
-        from ffcopilot.db import query_report, query_top_expenses
-        data = query_report(from_date, to_date)
-        top = query_top_expenses(from_date, to_date)
-        data["month"] = month
-        if json_out:
-            data["top_expenses"] = top
-            print(json.dumps(data, ensure_ascii=False, indent=2))
-            return
-        _print_report_table(month, data["income"], data["expenses"], data["transaction_count"], top)
+    from ffcopilot.db import query_report, query_top_expenses
+
+    if not offline:
+        # The transaction list carries no category, so pull this month per
+        # category into the local DB first and compute from there.
+        with _client() as client:
+            _sync_range(client, from_date, to_date)
+
+    data = query_report(from_date, to_date)
+    top = query_top_expenses(from_date, to_date)
+    data["month"] = month
+    if json_out:
+        data["top_expenses"] = top
+        print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         return
-
-    with _client() as client:
-        all_txns: list[dict] = []
-        page = 1
-        while True:
-            result = get_transactions(
-                client, perPage=200, page=page,
-                minDate=from_date, maxDate=to_date,
-                isInterAccountTransfer="false",
-            )
-            all_txns.extend(result["transactions"])
-            paging = result.get("paging", {})
-            if len(all_txns) >= paging.get("totalItemCount", len(all_txns)):
-                break
-            page += 1
-
-        income = sum(t["amount"] for t in all_txns if t["amount"] > 0)
-        expenses = sum(t["amount"] for t in all_txns if t["amount"] < 0)
-        expense_txns = [t for t in all_txns if t["amount"] < 0]
-        top_expenses = sorted(expense_txns, key=lambda x: x["amount"])[:10]
-
-        if json_out:
-            print(json.dumps({
-                "month": month,
-                "income": round(income, 2),
-                "expenses": round(expenses, 2),
-                "net": round(income + expenses, 2),
-                "transaction_count": len(all_txns),
-                "income_count": len([t for t in all_txns if t["amount"] > 0]),
-                "expense_count": len(expense_txns),
-                "top_expenses": [
-                    {"id": t["id"], "amount": t["amount"],
-                     "counterpart": t.get("counterpartName"), "purpose": t.get("purpose")}
-                    for t in top_expenses
-                ],
-            }, ensure_ascii=False, indent=2))
-            return
-
-        _print_report_table(month, income, expenses, len(all_txns), top_expenses)
+    _print_report_table(month, data, top)
 
 
-def _print_report_table(month, income, expenses, count, top_expenses):
-    net = income + expenses
+def _print_report_table(month, data, top_expenses):
+    def money(v, sign=True):
+        color = "green" if v >= 0 else "red"
+        return f"[{color}]{v:+.2f} EUR[/{color}]" if sign else f"{v:.2f} EUR"
+
     table = Table(title=f"Monthly Report: {month}")
     table.add_column("Metric")
     table.add_column("Value", justify="right")
-    table.add_row("Total Income", f"[green]+{income:.2f} EUR[/green]")
-    table.add_row("Total Expenses", f"[red]{expenses:.2f} EUR[/red]")
-    net_color = "green" if net >= 0 else "red"
-    table.add_row("Net", f"[{net_color}]{net:+.2f} EUR[/{net_color}]")
-    table.add_row("Transactions", str(count))
-    table.add_row("Savings Rate", f"{(net / income * 100):.1f}%" if income > 0 else "—")
+    table.add_row("Income", money(data["income"]))
+    table.add_row("Expenses", money(data["expenses"]))
+    table.add_row("Left over (income − expenses)", money(data["net"]))
+    rate = data.get("savings_rate")
+    table.add_row("Savings rate", f"{rate:.1f}%" if rate is not None else "—")
+    table.add_row("Put aside (savings & investments)", money(data["saved"], sign=False))
+    table.add_row("Cash flow after saving", money(data["cash_flow"]))
+    table.add_row("Transactions", str(data["transaction_count"]))
     rprint(table)
 
     if top_expenses:
@@ -573,7 +604,7 @@ def budget(
         names = get_category_names()
         if json_out:
             print(json.dumps({"from": from_date, "to": to_date, "categories": breakdown},
-                             ensure_ascii=False, indent=2))
+                             ensure_ascii=False, separators=(",", ":")))
             return
         _print_budget_table(from_date, to_date, breakdown, names=names)
         return
@@ -595,7 +626,7 @@ def budget(
 
         if json_out:
             print(json.dumps({"from": from_date, "to": to_date, "categories": breakdown},
-                             ensure_ascii=False, indent=2))
+                             ensure_ascii=False, separators=(",", ":")))
             return
 
         _print_budget_table(from_date, to_date, breakdown,
@@ -620,6 +651,72 @@ def _print_budget_table(from_date, to_date, breakdown, names):
 # sync
 # ---------------------------------------------------------------------------
 
+def _sync_range(client: FFClient, from_date: str, to_date: str) -> None:
+    """Download every transaction in [from_date, to_date] into the local DB,
+    tagged with its category (the transaction list itself carries none)."""
+    from ffcopilot.db import save_categories, upsert_transactions
+
+    cats = get_root_categories(client)
+
+    # Save all categories (including subcategories) for offline name lookup
+    all_cats = get_categories(client)
+    save_categories(all_cats)
+    subcats = get_subcategories(client)
+
+    # Root pass first, subcategory pass second: upsert_transactions does
+    # INSERT OR REPLACE, so a transaction that has a subcategory ends up
+    # stored under that more specific slug, while one only ever labeled
+    # at the root level (no subcategory assigned) keeps its root slug.
+    with console.status("") as status:
+        for i, cat in enumerate(cats, 1):
+            slug = cat["slug"]
+            status.update(f"[bold]({i}/{len(cats)}) {cat['name']}…")
+            page = 1
+            while True:
+                result = get_by_category(
+                    client, slug, perPage=200, page=page,
+                    minDate=from_date, maxDate=to_date,
+                )
+                txns = result["transactions"]
+                if txns:
+                    upsert_transactions(txns, slug)
+                paging = result.get("paging", {})
+                if page >= paging.get("pageCount", 1):
+                    break
+                page += 1
+
+        for i, cat in enumerate(subcats, 1):
+            slug = cat["slug"]
+            status.update(f"[bold]Subcategories ({i}/{len(subcats)}) {cat['name']}…")
+            page = 1
+            while True:
+                result = get_by_category(
+                    client, slug, perPage=200, page=page,
+                    minDate=from_date, maxDate=to_date,
+                )
+                txns = result["transactions"]
+                if txns:
+                    upsert_transactions(txns, slug)
+                paging = result.get("paging", {})
+                if page >= paging.get("pageCount", 1):
+                    break
+                page += 1
+
+        # Also sync unlabeled
+        status.update("[bold]Fetching unlabeled transactions…")
+        page = 1
+        while True:
+            result = get_unlabeled(client, perPage=200, page=page,
+                                   minDate=from_date, maxDate=to_date)
+            txns = result["transactions"]
+            if txns:
+                upsert_transactions(txns, None)
+            paging = result.get("paging", {})
+            if page >= paging.get("pageCount", 1):
+                break
+            page += 1
+
+
 @app.command()
 @_handle_errors
 def sync(
@@ -636,7 +733,7 @@ def sync(
     """
     from datetime import datetime
 
-    from ffcopilot.db import save_categories, set_meta, transaction_count, upsert_transactions
+    from ffcopilot.db import set_meta, transaction_count
 
     if month:
         from_date, to_date = _month_range(month)
@@ -654,43 +751,7 @@ def sync(
     rprint(f"Syncing transactions from [bold]{from_date}[/bold] to [bold]{to_date}[/bold]…")
 
     with _client() as client:
-        cats = get_root_categories(client)
-
-        # Save all categories (including subcategories) for offline name lookup
-        all_cats = get_categories(client)
-        save_categories(all_cats)
-
-        with console.status("") as status:
-            for i, cat in enumerate(cats, 1):
-                slug = cat["slug"]
-                status.update(f"[bold]({i}/{len(cats)}) {cat['name']}…")
-                page = 1
-                while True:
-                    result = get_by_category(
-                        client, slug, perPage=200, page=page,
-                        minDate=from_date, maxDate=to_date,
-                    )
-                    txns = result["transactions"]
-                    if txns:
-                        upsert_transactions(txns, slug)
-                    paging = result.get("paging", {})
-                    if page >= paging.get("pageCount", 1):
-                        break
-                    page += 1
-
-            # Also sync unlabeled
-            status.update("[bold]Fetching unlabeled transactions…")
-            page = 1
-            while True:
-                result = get_unlabeled(client, perPage=200, page=page,
-                                       minDate=from_date, maxDate=to_date)
-                txns = result["transactions"]
-                if txns:
-                    upsert_transactions(txns, None)
-                paging = result.get("paging", {})
-                if page >= paging.get("pageCount", 1):
-                    break
-                page += 1
+        _sync_range(client, from_date, to_date)
 
     now = datetime.now(UTC).isoformat()
     set_meta("last_sync", now)
