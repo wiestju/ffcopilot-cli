@@ -48,7 +48,7 @@ Then ask: **"Should I apply these labels? Correct any before I apply them."**
 ```bash
 # One command per category slug
 ffcopilot label <id1> <id2> --category SALARY
-ffcopilot label <id3> --category FOOD_AND_GROCERIES
+ffcopilot label <id3> --category FOOD_AND_BEVERAGES
 ffcopilot label <id4> <id5> --category ACCOUNT_TRANSFER
 ```
 
@@ -65,7 +65,7 @@ Use the actual transaction IDs from Step 1 and the confirmed slugs.
 | `INCOME` | Birthday gifts, one-off personal income |
 | `SAVING_AND_INVESTING` | Actual ETF/crypto purchases (not platform deposits) |
 | `RESTAURANT_CAFE_BAR` | Restaurants, food delivery, food splits |
-| `FOOD_AND_GROCERIES` | Supermarkets, grocery stores |
+| `FOOD_AND_BEVERAGES` | Supermarkets, grocery stores |
 | `PUBLIC_TRANSPORT` | Bus, train, Deutschlandticket |
 | `HEALTH_INSURANCE` | TK, AOK, private health insurance |
 | `MOBILE_PHONE` | Mobile phone contracts |

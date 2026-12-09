@@ -68,6 +68,8 @@ ffcopilot init                               # Interactive setup (save login, te
 ffcopilot accounts                           # List accounts and balances
 ffcopilot accounts --json                    # JSON output
 
+ffcopilot portfolio                          # Positions, market value, net worth
+
 ffcopilot transactions                       # Recent transactions
 ffcopilot transactions --month 2026-06       # Filter by month
 ffcopilot transactions --income              # Only positive amounts
@@ -83,12 +85,12 @@ ffcopilot unlabeled                          # Transactions with no category
 ffcopilot categories                         # List all categories with slugs
 ffcopilot categories --json
 
-ffcopilot label 123456 789012 --category FOOD_AND_GROCERIES   # Assign category
+ffcopilot label 123456 789012 --category FOOD_AND_BEVERAGES   # Assign category
 
 ffcopilot mark-transfer 123456 789012        # Flag as inter-account transfer
 ffcopilot mark-transfer 123456 --undo        # Remove the flag
 
-ffcopilot report                             # Current month income vs. expenses
+ffcopilot report                             # Income, expenses, savings rate, amount invested
 ffcopilot report --month 2026-06             # Specific month
 ffcopilot report --offline                   # Use local DB (needs sync first)
 
